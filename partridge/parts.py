@@ -118,6 +118,20 @@ def get_part(id):
     return part
 
 
+def _save_uploaded_datasheet(datafile, fallback_url):
+    """Save an uploaded datasheet to DATA_DIR and return its URL (or fallback_url)."""
+    if datafile and datafile.filename != '':
+        src = os.path.join(current_app.config["UPLOAD_DIR"], datafile.filename)
+        dest = os.path.join(current_app.config["DATA_DIR"], datafile.filename)
+        try:
+            datafile.save(src)
+            shutil.move(src, dest)
+            return url_for('send_datasheet', path=datafile.filename)
+        except OSError:
+            flash("File operation failed")
+    return fallback_url
+
+
 @bp.route("/add", methods=("GET", "POST"))
 @login_required
 def add():
@@ -134,6 +148,7 @@ def add():
         cost = request.form['cost']
         notes = request.form['notes']
         url = request.form['url']
+        datafile = request.files.get('datafile')
         error = None
 
         if not ptype:
@@ -144,6 +159,7 @@ def add():
         if error is not None:
             flash(error)
         else:
+            url = _save_uploaded_datasheet(datafile, url)
             db = get_db()
             tablename = "parts"+g.user['username']
             db.execute(
@@ -176,10 +192,7 @@ def update(id):
         cost = request.form['cost']
         notes = request.form['notes']
         url = request.form['url']
-        if 'datafile' in request.files:
-            datafile = request.files['datafile']
-        else:
-            datafile = None
+        datafile = request.files.get('datafile')
         error = None
 
         if not ptype:
@@ -190,16 +203,7 @@ def update(id):
         if error is not None:
             flash(error)
         else:
-            if datafile and datafile.filename != '':
-                # copy datasheet to data directory and set URL to resulting location
-                src = os.path.join(current_app.config["UPLOAD_DIR"], datafile.filename)
-                dest = os.path.join(current_app.config["DATA_DIR"], datafile.filename)
-                try:
-                    datafile.save(src)
-                    shutil.move(src, dest)
-                    url = url_for('send_datasheet', path=datafile.filename)
-                except OSError:
-                    flash("File operation failed")
+            url = _save_uploaded_datasheet(datafile, url)
             db = get_db()
             tablename = "parts"+g.user['username']
             db.execute(
