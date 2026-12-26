@@ -11,7 +11,8 @@ def create_app(test_config=None):
         # store the database in the instance folder
         DATABASE=os.path.join(app.instance_path, "parts.sqlite"),
         DATA_DIR=os.path.join(app.root_path, 'data'),
-        UPLOAD_DIR=os.path.join(app.instance_path,'uploads')
+        UPLOAD_DIR=os.path.join(app.instance_path,'uploads'),
+        CLASS_XML=os.path.join(app.static_folder, 'class.xml'),
     )
 
     if test_config is None:

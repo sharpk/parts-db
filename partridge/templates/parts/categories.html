@@ -1,0 +1,297 @@
+{% extends 'base.html' %}
+
+{% block header %}
+  <h1>{% block title %}Category Editor{% endblock %}</h1>
+  <a class="action" href="{{ url_for('parts.browse', search='') }}">Back to Parts</a>
+{% endblock %}
+
+{% macro render_tree(nodes) %}
+  <ul class="cat-tree">
+    {% for node in nodes %}
+      <li class="cat-node" data-name="{{ node.name|lower }}" data-path="{{ node.path|lower }}" data-id="{{ node.id }}">
+        <div class="cat-row">
+          {% if node.children %}
+            <button type="button" class="cat-toggle" aria-expanded="true" title="Collapse / Expand">▾</button>
+          {% else %}
+            <span class="cat-toggle-spacer"></span>
+          {% endif %}
+          <span class="cat-name">{{ node.name }}</span>
+          <span class="cat-id" title="Unique category ID">#{{ node.id }}</span>
+          {% if node.direct_count > 0 or node.total_count > 0 %}
+            <a class="cat-count" href="{{ url_for('parts.browse', search=node.path) }}" title="View parts in &quot;{{ node.path }}&quot;{% if node.children %} (direct / including subcategories){% endif %}">
+              {% if node.children %}
+                {{ node.direct_count }} / {{ node.total_count }} part{{ '' if node.total_count == 1 else 's' }}
+              {% else %}
+                {{ node.direct_count }} part{{ '' if node.direct_count == 1 else 's' }}
+              {% endif %}
+            </a>
+          {% endif %}
+          <span class="cat-actions">
+            <button type="button" class="cat-btn" data-action="add-child" data-id="{{ node.id }}" data-name="{{ node.path }}">+ Child</button>
+            <button type="button" class="cat-btn" data-action="rename" data-id="{{ node.id }}" data-name="{{ node.name }}">Rename</button>
+            <button type="button" class="cat-btn" data-action="move" data-id="{{ node.id }}" data-name="{{ node.path }}">Move</button>
+            <form class="cat-inline-delete" action="{{ url_for('parts.category_delete', id=node.id) }}" method="post" onsubmit="return confirm('Delete category &quot;{{ node.path }}&quot; (#{{ node.id }})?');">
+              <button
+                type="submit"
+                class="cat-btn cat-btn-danger"
+                {% if node.children or node.direct_count > 0 %}
+                  disabled
+                  title="{% if node.children %}Cannot delete: has subcategories{% else %}Cannot delete: used by {{ node.direct_count }} part(s){% endif %}"
+                {% else %}
+                  title="Delete category"
+                {% endif %}
+              >Delete</button>
+            </form>
+          </span>
+        </div>
+        <div class="cat-inline-editor" hidden></div>
+        {% if node.children %}
+          {{ render_tree(node.children) }}
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+{% endmacro %}
+
+{% block content %}
+  <div class="cat-toolbar">
+    <form class="cat-add-form" action="{{ url_for('parts.category_add') }}" method="post">
+      <div class="cat-field">
+        <label for="new-cat-name">New Category</label>
+        <input type="text" id="new-cat-name" name="name" placeholder="e.g. Hall effect" required>
+      </div>
+      <div class="cat-field">
+        <label for="new-cat-parent">Parent</label>
+        <select id="new-cat-parent" name="parent_id">
+          <option value="">(Top level)</option>
+          {% for cid, cpath in class_list %}
+            <option value="{{ cid }}">{{ cpath }} (#{{ cid }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="cat-submit">Add Category</button>
+    </form>
+  </div>
+
+  <div class="cat-filter-bar">
+    <input type="search" id="cat-filter" placeholder="Filter categories by name, path, or id...">
+    <button type="button" id="cat-expand-all" class="cat-btn">Expand All</button>
+    <button type="button" id="cat-collapse-all" class="cat-btn">Collapse All</button>
+  </div>
+
+  <div class="cat-tree-container">
+    {% if tree %}
+      {{ render_tree(tree) }}
+    {% else %}
+      <p>No categories defined yet.</p>
+    {% endif %}
+  </div>
+
+  <template id="cat-parent-options">
+    <option value="">(Top level)</option>
+    {% for cid, cpath in class_list %}
+      <option value="{{ cid }}">{{ cpath }} (#{{ cid }})</option>
+    {% endfor %}
+  </template>
+
+  <script>
+    (function () {
+      var addUrl = {{ url_for('parts.category_add') | tojson }};
+      var renameUrlTemplate = {{ url_for('parts.category_rename', id=0) | tojson }};
+      var moveUrlTemplate = {{ url_for('parts.category_move', id=0) | tojson }};
+      var parentOptionsHtml = document.getElementById('cat-parent-options').innerHTML;
+
+      function urlForId(template, id) {
+        return template.replace('/0/', '/' + id + '/');
+      }
+
+      function closeAllEditors() {
+        document.querySelectorAll('.cat-inline-editor').forEach(function (el) {
+          el.hidden = true;
+          el.innerHTML = '';
+        });
+      }
+
+      function openInlineEditor(nodeEl, action, id, name) {
+        var editor = nodeEl.querySelector(':scope > .cat-inline-editor');
+        var wasOpen = !editor.hidden && editor.dataset.action === action;
+        closeAllEditors();
+        if (wasOpen) {
+          return;
+        }
+        editor.dataset.action = action;
+
+        var form = document.createElement('form');
+        form.method = 'post';
+        form.className = 'cat-editor-form';
+
+        if (action === 'add-child') {
+          form.action = addUrl;
+          var pid = document.createElement('input');
+          pid.type = 'hidden';
+          pid.name = 'parent_id';
+          pid.value = id;
+          form.appendChild(pid);
+
+          var label = document.createElement('span');
+          label.textContent = 'Add child under "' + name + '": ';
+          form.appendChild(label);
+
+          var input = document.createElement('input');
+          input.type = 'text';
+          input.name = 'name';
+          input.placeholder = 'Subcategory name';
+          input.required = true;
+          form.appendChild(input);
+
+          var submit = document.createElement('button');
+          submit.type = 'submit';
+          submit.className = 'cat-submit';
+          submit.textContent = 'Add';
+          form.appendChild(submit);
+        } else if (action === 'rename') {
+          form.action = urlForId(renameUrlTemplate, id);
+
+          var rLabel = document.createElement('span');
+          rLabel.textContent = 'Rename #' + id + ': ';
+          form.appendChild(rLabel);
+
+          var rInput = document.createElement('input');
+          rInput.type = 'text';
+          rInput.name = 'name';
+          rInput.value = name;
+          rInput.required = true;
+          form.appendChild(rInput);
+
+          var rSubmit = document.createElement('button');
+          rSubmit.type = 'submit';
+          rSubmit.className = 'cat-submit';
+          rSubmit.textContent = 'Save';
+          form.appendChild(rSubmit);
+        } else if (action === 'move') {
+          form.action = urlForId(moveUrlTemplate, id);
+
+          var mLabel = document.createElement('span');
+          mLabel.textContent = 'Move "' + name + '" under: ';
+          form.appendChild(mLabel);
+
+          var select = document.createElement('select');
+          select.name = 'parent_id';
+          select.innerHTML = parentOptionsHtml;
+          // Exclude self and descendants from move target dropdown
+          var forbidden = new Set();
+          forbidden.add(String(id));
+          nodeEl.querySelectorAll('.cat-node').forEach(function (desc) {
+            forbidden.add(desc.dataset.id);
+          });
+          Array.from(select.options).forEach(function (opt) {
+            if (opt.value && forbidden.has(opt.value)) {
+              opt.remove();
+            }
+          });
+          form.appendChild(select);
+
+          var mSubmit = document.createElement('button');
+          mSubmit.type = 'submit';
+          mSubmit.className = 'cat-submit';
+          mSubmit.textContent = 'Move';
+          form.appendChild(mSubmit);
+        }
+
+        var cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'cat-btn';
+        cancel.textContent = 'Cancel';
+        cancel.addEventListener('click', closeAllEditors);
+        form.appendChild(cancel);
+
+        editor.appendChild(form);
+        editor.hidden = false;
+        var focusTarget = form.querySelector('input[type="text"], select');
+        if (focusTarget) {
+          focusTarget.focus();
+          if (focusTarget.select) {
+            focusTarget.select();
+          }
+        }
+      }
+
+      document.addEventListener('click', function (e) {
+        var toggle = e.target.closest('.cat-toggle');
+        if (toggle) {
+          var node = toggle.closest('.cat-node');
+          var sub = node.querySelector(':scope > .cat-tree');
+          if (sub) {
+            var collapsed = sub.hidden;
+            sub.hidden = !collapsed;
+            toggle.setAttribute('aria-expanded', collapsed ? 'true' : 'false');
+            toggle.textContent = collapsed ? '▾' : '▸';
+          }
+          return;
+        }
+
+        var actionBtn = e.target.closest('.cat-btn[data-action]');
+        if (actionBtn) {
+          var targetNode = actionBtn.closest('.cat-node');
+          openInlineEditor(
+            targetNode,
+            actionBtn.dataset.action,
+            actionBtn.dataset.id,
+            actionBtn.dataset.name
+          );
+        }
+      });
+
+      document.getElementById('cat-expand-all').addEventListener('click', function () {
+        document.querySelectorAll('.cat-tree-container .cat-tree').forEach(function (ul) {
+          ul.hidden = false;
+        });
+        document.querySelectorAll('.cat-toggle').forEach(function (btn) {
+          btn.setAttribute('aria-expanded', 'true');
+          btn.textContent = '▾';
+        });
+      });
+
+      document.getElementById('cat-collapse-all').addEventListener('click', function () {
+        document.querySelectorAll('.cat-tree-container .cat-tree .cat-tree').forEach(function (ul) {
+          ul.hidden = true;
+        });
+        document.querySelectorAll('.cat-toggle').forEach(function (btn) {
+          btn.setAttribute('aria-expanded', 'false');
+          btn.textContent = '▸';
+        });
+      });
+
+      var filterInput = document.getElementById('cat-filter');
+      filterInput.addEventListener('input', function () {
+        var query = filterInput.value.trim().toLowerCase();
+        var nodes = Array.from(document.querySelectorAll('.cat-node'));
+        if (!query) {
+          nodes.forEach(function (n) {
+            n.style.display = '';
+          });
+          return;
+        }
+        // Bottom-up match so ancestors stay visible when a child matches
+        nodes.reverse().forEach(function (n) {
+          var matches =
+            n.dataset.name.indexOf(query) !== -1 ||
+            n.dataset.path.indexOf(query) !== -1 ||
+            n.dataset.id === query;
+          var hasVisibleChild = Array.from(
+            n.querySelectorAll(':scope > .cat-tree > .cat-node')
+          ).some(function (child) {
+            return child.style.display !== 'none';
+          });
+          n.style.display = matches || hasVisibleChild ? '' : 'none';
+          if (hasVisibleChild) {
+            var sub = n.querySelector(':scope > .cat-tree');
+            if (sub) {
+              sub.hidden = false;
+            }
+          }
+        });
+      });
+    })();
+  </script>
+{% endblock %}
