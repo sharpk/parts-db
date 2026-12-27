@@ -3,6 +3,7 @@ from flask import Response
 from flask import after_this_request
 from flask import flash
 from flask import g
+from flask import jsonify
 from flask import redirect
 from flask import render_template
 from flask import request
@@ -944,6 +945,30 @@ def batch_delete():
     db.commit()
     flash(f"Deleted {cur.rowcount} part(s).")
     return redirect(url_for("parts.browse"))
+
+
+@bp.route("/<int:id>/adjust-qty", methods=("POST",))
+@login_required
+def adjust_qty(id):
+    """Adjust a single part's quantity by an integer delta and return JSON."""
+    get_part(id)
+    raw_delta = request.form.get("delta")
+    if raw_delta is None and request.is_json:
+        raw_delta = (request.get_json(silent=True) or {}).get("delta")
+    try:
+        delta = int(raw_delta)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid quantity delta."}), 400
+
+    db = get_db()
+    tablename = "parts" + g.user['username']
+    db.execute(
+        f"UPDATE {tablename} SET qty = MAX(0, qty + ?) WHERE id = ?",
+        (delta, id),
+    )
+    db.commit()
+    row = db.execute(f"SELECT qty FROM {tablename} WHERE id = ?", (id,)).fetchone()
+    return jsonify({"id": id, "qty": row["qty"]})
 
 
 @bp.route('/search/<search_str>', methods = ['GET'])

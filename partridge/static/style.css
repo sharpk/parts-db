@@ -578,3 +578,42 @@ th {
   font-weight: 600;
   width: 55%;
 }
+
+/* Inline +/- Quantity Controls on Browse Page */
+.qty-cell {
+  white-space: nowrap;
+  text-align: center;
+}
+
+.qty-value {
+  display: inline-block;
+  min-width: 2rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.qty-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  font-size: 0.9rem;
+  line-height: 1;
+  background: #fff;
+  border: 1px solid #bbb;
+  border-radius: 3px;
+  cursor: pointer;
+  color: #222;
+}
+
+.qty-btn:hover:not(:disabled) {
+  background: #eef4f8;
+  border-color: #377ba8;
+}
+
+.qty-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

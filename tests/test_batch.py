@@ -94,3 +94,21 @@ def test_batch_update_and_delete(app, client, auth):
     with app.app_context():
         remaining = get_db().execute("SELECT type FROM partstest").fetchall()
         assert [r["type"] for r in remaining] == ["C1"]
+
+    # Quick +/- quantity endpoint on remaining part C1 (id=3, qty=5)
+    resp = client.post("/3/adjust-qty", data={"delta": "2"})
+    assert resp.status_code == 200
+    assert resp.get_json() == {"id": 3, "qty": 7}
+
+    resp = client.post("/3/adjust-qty", data={"delta": "-1"})
+    assert resp.status_code == 200
+    assert resp.get_json() == {"id": 3, "qty": 6}
+
+    # Clamp at 0
+    resp = client.post("/3/adjust-qty", data={"delta": "-99"})
+    assert resp.status_code == 200
+    assert resp.get_json() == {"id": 3, "qty": 0}
+
+    # Invalid delta returns 400
+    resp = client.post("/3/adjust-qty", data={"delta": "abc"})
+    assert resp.status_code == 400

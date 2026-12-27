@@ -80,6 +80,39 @@ $(document).ready(function() {
 		updateBatchUI();
 	});
 
+	// Quick +/- quantity buttons
+	var adjustQtyTemplate = {{ url_for('parts.adjust_qty', id=0) | tojson }};
+	$('#example tbody').on('click', '.qty-btn', function() {
+		var btn = $(this);
+		var partId = btn.data('id');
+		var delta = btn.data('delta');
+		var cell = btn.closest('td');
+		var valSpan = cell.find('.qty-value');
+		var minusBtn = cell.find('.qty-btn-minus');
+		var url = adjustQtyTemplate.replace('/0/', '/' + partId + '/');
+
+		cell.find('.qty-btn').prop('disabled', true);
+		$.post(url, { delta: delta })
+			.done(function(data) {
+				var newQty = data.qty;
+				valSpan.text(newQty);
+				cell.attr('data-order', newQty);
+				cell.data('order', newQty);
+				table.cell(cell).invalidate('dom');
+				minusBtn.prop('disabled', newQty <= 0);
+			})
+			.fail(function() {
+				alert('Could not update quantity. Please try again.');
+			})
+			.always(function() {
+				var currentQty = parseInt(valSpan.text(), 10);
+				cell.find('.qty-btn-plus').prop('disabled', false);
+				minusBtn.prop('disabled', isNaN(currentQty) || currentQty <= 0);
+			});
+	});
+
+	updateBatchUI();
+
 	// Auto-check apply_* box when the user edits a field control
 	$('#batch-update-form').on('input change', '[data-apply-target]', function() {
 		var target = $(this).data('apply-target');
@@ -251,7 +284,11 @@ $(document).ready(function() {
       <td>{{ part['type'] }}</td>
       <td>{{ get_class_string(str_type(part['class'])) }}</td>
       <td>{{ part['description'] }}</td>
-      <td>{{ part['qty'] }}</td>
+      <td class="qty-cell" data-order="{{ part['qty'] }}">
+        <button type="button" class="qty-btn qty-btn-minus" data-id="{{ part['id'] }}" data-delta="-1" title="Decrease quantity"{% if part['qty']|int <= 0 %} disabled{% endif %}>&minus;</button>
+        <span class="qty-value">{{ part['qty'] }}</span>
+        <button type="button" class="qty-btn qty-btn-plus" data-id="{{ part['id'] }}" data-delta="1" title="Increase quantity">+</button>
+      </td>
       <td>{{ part['manuf'] }}</td>
       <td>{{ part['partnum'] }}</td>
       <td>{{ part['cost'] }}</td>
