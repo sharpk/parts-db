@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 
 from partridge.auth import login_required
-from partridge.db import get_db
+from partridge.db import close_db, get_db
 
 from partridge.classxml import (
     parse_hierarchy_xml,
@@ -581,11 +581,111 @@ def _find_duplicate_parts():
     return duplicates
 
 
+def _last_backup_marker_path():
+    return os.path.join(current_app.instance_path, "last_backup.txt")
+
+
+def _get_last_backup_timestamp():
+    marker = _last_backup_marker_path()
+    try:
+        if os.path.isfile(marker):
+            with open(marker, "r", encoding="utf-8") as f:
+                val = f.read().strip()
+                return val or None
+    except OSError:
+        pass
+    return None
+
+
+def _record_last_backup_timestamp():
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        os.makedirs(current_app.instance_path, exist_ok=True)
+        with open(_last_backup_marker_path(), "w", encoding="utf-8") as f:
+            f.write(stamp + "\n")
+    except OSError:
+        pass
+    return stamp
+
+
+def _restore_backup_archive(archive_path, db_path, data_dir, xml_path=None):
+    """Validate and restore a backup.sh-compatible tar.gz archive safely."""
+    with tarfile.open(archive_path, "r:gz") as tar:
+        members = tar.getmembers()
+        sqlite_member = None
+        xml_member = None
+        data_members = []
+
+        for m in members:
+            # Reject symlinks, hardlinks, device nodes, absolute paths, and '..'
+            if m.issym() or m.islnk() or not (m.isfile() or m.isdir()):
+                raise ValueError(f"Unsupported archive entry: {m.name}")
+            norm = os.path.normpath(m.name)
+            if norm.startswith("/") or norm == ".." or norm.startswith(".." + os.sep):
+                raise ValueError(f"Unsafe path in archive: {m.name}")
+
+            if norm == os.path.join("tmp", "parts.sqlite") and m.isfile():
+                sqlite_member = m
+            elif norm == os.path.join("tmp", "class.xml") and m.isfile():
+                xml_member = m
+            elif norm.startswith(os.path.join("tmp", "data") + os.sep) and m.isfile():
+                rel = norm[len(os.path.join("tmp", "data") + os.sep):]
+                if rel:
+                    data_members.append((m, rel))
+
+        if sqlite_member is None:
+            raise ValueError("Archive is missing tmp/parts.sqlite.")
+
+        # Validate SQLite header magic bytes before touching live files
+        extracted_db = tar.extractfile(sqlite_member)
+        if extracted_db is None:
+            raise ValueError("Could not read tmp/parts.sqlite from archive.")
+        db_bytes = extracted_db.read()
+        if not db_bytes.startswith(b"SQLite format 3\x00"):
+            raise ValueError("tmp/parts.sqlite is not a valid SQLite database file.")
+
+        # Safety backup of existing database before overwriting
+        close_db()
+        if os.path.isfile(db_path):
+            shutil.copy2(db_path, db_path + ".bak")
+
+        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+        with open(db_path, "wb") as f:
+            f.write(db_bytes)
+
+        os.makedirs(data_dir, exist_ok=True)
+        real_data_dir = os.path.realpath(data_dir)
+        restored_files = 0
+        for member, rel in data_members:
+            target = os.path.realpath(os.path.join(real_data_dir, rel))
+            if os.path.commonpath([real_data_dir, target]) != real_data_dir:
+                raise ValueError(f"Unsafe data path in archive: {member.name}")
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            src_f = tar.extractfile(member)
+            if src_f is not None:
+                with open(target, "wb") as out_f:
+                    shutil.copyfileobj(src_f, out_f)
+                restored_files += 1
+
+        restored_xml = False
+        if xml_member is not None and xml_path:
+            src_xml = tar.extractfile(xml_member)
+            if src_xml is not None:
+                xml_bytes = src_xml.read()
+                os.makedirs(os.path.dirname(os.path.abspath(xml_path)), exist_ok=True)
+                with open(xml_path, "wb") as out_xml:
+                    out_xml.write(xml_bytes)
+                restored_xml = True
+
+    return {"data_files": restored_files, "restored_xml": restored_xml}
+
+
 def _render_utilities(results=None, summary=None, orphans=None, orphan_summary=None, duplicates=None):
     url_count = len(_get_parts_with_urls())
     return render_template(
         "parts/utilities.html",
         url_count=url_count,
+        last_backup=_get_last_backup_timestamp(),
         results=results,
         summary=summary,
         orphans=orphans,
@@ -676,6 +776,7 @@ def utilities_backup():
     xml_path = _class_xml_path()
     backup_name = f"parts-db-{date.today().isoformat()}.tar.gz"
     tmp_path = _create_backup_archive(db_path, data_dir, xml_path)
+    _record_last_backup_timestamp()
 
     @after_this_request
     def _cleanup(response):
@@ -689,6 +790,43 @@ def utilities_backup():
     response = send_file(tmp_path, mimetype="application/gzip", as_attachment=True)
     response.headers["Content-Disposition"] = f'attachment; filename="{backup_name}"'
     return response
+
+
+@bp.route("/utilities/restore", methods=("POST",))
+@login_required
+def utilities_restore():
+    """Validate and restore a backup tar.gz archive."""
+    upload = request.files.get("backup_file")
+    if not upload or not upload.filename:
+        flash("Please choose a .tar.gz backup file to restore.")
+        return redirect(url_for("parts.utilities"))
+
+    lower_name = upload.filename.lower()
+    if not (lower_name.endswith(".tar.gz") or lower_name.endswith(".tgz")):
+        flash("Backup file must be a .tar.gz or .tgz archive.")
+        return redirect(url_for("parts.utilities"))
+
+    fd, tmp_archive = tempfile.mkstemp(prefix="parts-db-restore-", suffix=".tar.gz")
+    os.close(fd)
+    try:
+        upload.save(tmp_archive)
+        info = _restore_backup_archive(
+            tmp_archive,
+            current_app.config["DATABASE"],
+            current_app.config["DATA_DIR"],
+            _class_xml_path(),
+        )
+        msg = f"Restore complete: database and {info['data_files']} datasheet file(s) restored"
+        if info["restored_xml"]:
+            msg += " (including class.xml)"
+        flash(msg + ". Previous database saved as parts.sqlite.bak.")
+    except (ValueError, tarfile.TarError, OSError) as exc:
+        flash(f"Restore failed: {exc}")
+    finally:
+        if os.path.exists(tmp_archive):
+            os.unlink(tmp_archive)
+
+    return redirect(url_for("parts.utilities"))
 
 
 @bp.route("/utilities/check-links", methods=("POST",))

@@ -48,4 +48,23 @@
   <form action="{{ url_for('parts.delete', id=part['id']) }}" method="post">
     <input class="danger" type="submit" value="Delete" onclick="return confirm('Are you sure?');">
   </form>
+  <script>
+    (function () {
+      var forms = document.querySelectorAll('form[method="post"]');
+      var editForm = forms[0];
+      if (!editForm) return;
+      var dirty = false;
+      editForm.addEventListener('input', function () { dirty = true; });
+      editForm.addEventListener('change', function () { dirty = true; });
+      forms.forEach(function (f) {
+        f.addEventListener('submit', function () { dirty = false; });
+      });
+      window.addEventListener('beforeunload', function (e) {
+        if (dirty) {
+          e.preventDefault();
+          e.returnValue = '';
+        }
+      });
+    })();
+  </script>
 {% endblock %}

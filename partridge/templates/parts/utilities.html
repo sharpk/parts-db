@@ -7,14 +7,28 @@
 
 {% block content %}
   <div class="util-section">
-    <h2>Database Backup</h2>
+    <h2>Database Backup &amp; Restore</h2>
     <p>
       Downloads a compressed archive (<code>parts-db-YYYY-MM-DD.tar.gz</code>) containing
       <code>tmp/parts.sqlite</code>, <code>tmp/data/</code>, and <code>tmp/class.xml</code>,
       compatible with <code>backup.sh -u</code>.
     </p>
+    <p class="util-subtext">
+      Last backup downloaded:
+      <strong>{{ last_backup if last_backup else 'Never recorded' }}</strong>
+    </p>
     <form class="util-form" action="{{ url_for('parts.utilities_backup') }}" method="post">
       <button type="submit" class="cat-submit">Download Backup</button>
+    </form>
+    <hr>
+    <p class="util-subtext">
+      <strong>Restore from backup:</strong> Uploading a <code>.tar.gz</code> backup will overwrite
+      your current database (a safety copy is saved as <code>parts.sqlite.bak</code>), datasheets,
+      and <code>class.xml</code> if included in the archive.
+    </p>
+    <form class="util-form util-import-form" action="{{ url_for('parts.utilities_restore') }}" method="post" enctype="multipart/form-data" onsubmit="return confirm('Overwrite the current database and datasheets with this backup?');">
+      <input type="file" name="backup_file" id="backup_file" accept=".tar.gz,.tgz,application/gzip" required>
+      <button type="submit" class="cat-btn cat-btn-danger">Restore Backup</button>
     </form>
   </div>
 

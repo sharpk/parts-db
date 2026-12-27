@@ -40,4 +40,20 @@
     <input type=file name='datafile' id='datafile'>
     <input type="submit" value="Save">
   </form>
+  <script>
+    (function () {
+      var form = document.querySelector('form[method="post"]');
+      if (!form) return;
+      var dirty = false;
+      form.addEventListener('input', function () { dirty = true; });
+      form.addEventListener('change', function () { dirty = true; });
+      form.addEventListener('submit', function () { dirty = false; });
+      window.addEventListener('beforeunload', function (e) {
+        if (dirty) {
+          e.preventDefault();
+          e.returnValue = '';
+        }
+      });
+    })();
+  </script>
 {% endblock %}
