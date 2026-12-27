@@ -18,7 +18,54 @@
   <a class="action" href="{{ url_for('parts.utilities')  }}">Utilities</a>
   <br>
   <br>
-  <div><b>Summary</b></div>
-  <div>{{ summary['total_num'] }} total parts in the database</div>
-  <div>${{ summary['total_value'] }} total value in the database</div>
+  <div class="summary-panel">
+    <h2>Summary</h2>
+    <table class="summary-table">
+      <tbody>
+        <tr>
+          <th>Total parts (sum of qty)</th>
+          <td>{{ summary['total_num'] }}</td>
+        </tr>
+        <tr>
+          <th>Unique part entries</th>
+          <td>{{ summary['unique_parts'] }}</td>
+        </tr>
+        <tr>
+          <th>Total inventory value</th>
+          <td>${{ summary['total_value'] }}</td>
+        </tr>
+        <tr>
+          <th>Out of stock (qty = 0)</th>
+          <td>{{ summary['out_of_stock'] }}</td>
+        </tr>
+        <tr>
+          <th>Largest category</th>
+          <td>
+            {% if summary['largest_cat_name'] %}
+              <a href="{{ url_for('parts.browse', search=summary['largest_cat_name']) }}">{{ summary['largest_cat_name'] }}</a>
+              ({{ summary['largest_cat_count'] }} part{{ '' if summary['largest_cat_count'] == '1' else 's' }})
+            {% else %}
+              None yet
+            {% endif %}
+          </td>
+        </tr>
+        <tr>
+          <th>Categories in use</th>
+          <td>{{ summary['categories_used'] }} / {{ summary['categories_total'] }}</td>
+        </tr>
+        <tr>
+          <th>Parts with datasheets</th>
+          <td>{{ summary['with_datasheet'] }} ({{ summary['datasheet_pct'] }}%)</td>
+        </tr>
+        <tr>
+          <th>Database file size</th>
+          <td>{{ summary['db_size'] }}</td>
+        </tr>
+        <tr>
+          <th>Uploaded datasheets</th>
+          <td>{{ summary['data_size'] }} ({{ summary['data_files'] }} file{{ '' if summary['data_files'] == '1' else 's' }})</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 {% endblock %}

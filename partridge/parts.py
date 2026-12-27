@@ -63,6 +63,15 @@ bp = Blueprint("parts", __name__)
 
 lastsearch = ''
 
+def _format_bytes(num_bytes):
+    """Format a byte count into a human-readable string."""
+    size = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024.0 or unit == "GB":
+            return f"{int(size)} B" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024.0
+
+
 @bp.route("/")
 @login_required
 def index():
@@ -71,17 +80,72 @@ def index():
     db = get_db()
     tablename = "parts"+g.user['username']
     parts = db.execute(
-        "SELECT qty, cost FROM " + tablename,
+        "SELECT class, qty, cost, url FROM " + tablename,
     ).fetchall()
-    summary = dict()
+    parse_hierarchy_xml(_class_xml_path())
+    class_list = get_linear_class_list()
+
     num = 0
     value = 0.0
+    out_of_stock = 0
+    with_datasheet = 0
+    class_counts = {}
     for part in parts:
-        num = num + int(part['qty'])
-        if len(part['cost']) > 0:
-            value = value + (part['qty'] * float(part['cost']))
-    summary['total_num'] = str(num)
-    summary['total_value'] = '%.2f' % value
+        qty = int(part['qty'])
+        num += qty
+        if qty == 0:
+            out_of_stock += 1
+        cost_str = (part['cost'] or '').strip()
+        if cost_str:
+            try:
+                value += qty * float(cost_str)
+            except ValueError:
+                pass
+        if (part['url'] or '').strip():
+            with_datasheet += 1
+        try:
+            cid = str(part['class'])
+            class_counts[cid] = class_counts.get(cid, 0) + 1
+        except (TypeError, ValueError):
+            pass
+
+    largest_cat_name = None
+    largest_cat_count = 0
+    if class_counts:
+        top_id, top_count = max(class_counts.items(), key=lambda kv: kv[1])
+        largest_cat_name = get_class_string(top_id) or f"id #{top_id}"
+        largest_cat_count = top_count
+
+    db_path = current_app.config["DATABASE"]
+    db_size = _format_bytes(os.path.getsize(db_path)) if os.path.isfile(db_path) else "N/A"
+
+    data_dir = current_app.config["DATA_DIR"]
+    data_files = 0
+    data_bytes = 0
+    if os.path.isdir(data_dir):
+        for entry in os.scandir(data_dir):
+            if entry.is_file():
+                data_files += 1
+                data_bytes += entry.stat().st_size
+
+    unique_parts = len(parts)
+    datasheet_pct = (100.0 * with_datasheet / unique_parts) if unique_parts else 0.0
+
+    summary = {
+        'total_num': str(num),
+        'unique_parts': str(unique_parts),
+        'total_value': '%.2f' % value,
+        'out_of_stock': str(out_of_stock),
+        'with_datasheet': str(with_datasheet),
+        'datasheet_pct': '%.0f' % datasheet_pct,
+        'categories_total': str(len(class_list)),
+        'categories_used': str(len(class_counts)),
+        'largest_cat_name': largest_cat_name,
+        'largest_cat_count': str(largest_cat_count),
+        'db_size': db_size,
+        'data_files': str(data_files),
+        'data_size': _format_bytes(data_bytes),
+    }
     return render_template("parts/index.html", summary=summary)
 
 @bp.route("/browse")

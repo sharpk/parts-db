@@ -536,3 +536,29 @@ th {
   padding-left: 0.5rem;
   padding-right: 0.5rem;
 }
+
+/* Home Summary Panel */
+.summary-panel {
+  max-width: 34rem;
+}
+
+.summary-panel h2 {
+  margin-bottom: 0.5rem;
+}
+
+.summary-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.summary-table th,
+.summary-table td {
+  padding: 0.45rem 0.7rem;
+  border: 1px solid #d0d7de;
+}
+
+.summary-table th {
+  background: #f6f8fa;
+  font-weight: 600;
+  width: 55%;
+}
