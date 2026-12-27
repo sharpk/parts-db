@@ -339,3 +339,104 @@ th {
   margin-bottom: 0;
   padding: 0.25rem 0.45rem;
 }
+
+/* Utilities Page */
+.util-section {
+  margin: 1.25rem 0;
+  padding: 1rem 1.25rem;
+  border: 1px solid #d0d7de;
+  background: #fff;
+}
+
+.util-section h2 {
+  margin-top: 0;
+}
+
+.content .util-form {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.75rem 0 0;
+}
+
+.util-status {
+  color: #555;
+  font-style: italic;
+}
+
+.util-summary {
+  margin: 1rem 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.util-ok-text {
+  color: #1a7f37;
+  font-weight: 600;
+}
+
+.util-bad-text {
+  color: #cc2f2e;
+  font-weight: 600;
+}
+
+.content .util-filter-label {
+  margin-left: auto;
+  margin-bottom: 0;
+  font-weight: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.content .util-filter-label input[type="checkbox"] {
+  margin-bottom: 0;
+}
+
+.util-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.util-table th,
+.util-table td {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #d0d7de;
+  vertical-align: top;
+}
+
+.util-table th {
+  background: #f6f8fa;
+}
+
+.util-badge {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  border-radius: 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.util-badge-ok {
+  background: #dafbe1;
+  color: #1a7f37;
+}
+
+.util-badge-bad {
+  background: #ffebe9;
+  color: #cc2f2e;
+}
+
+.util-subtext {
+  font-size: 0.8rem;
+  color: #666;
+}
+
+.util-url-cell {
+  word-break: break-all;
+}

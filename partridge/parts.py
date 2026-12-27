@@ -1,15 +1,25 @@
 from flask import Blueprint
+from flask import after_this_request
 from flask import flash
 from flask import g
 from flask import redirect
 from flask import render_template
 from flask import request
+from flask import send_file
 from flask import url_for
 from flask import current_app
 from werkzeug.exceptions import abort
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 import os
 import shutil
+import socket
+import tarfile
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from partridge.auth import login_required
 from partridge.db import get_db
@@ -312,6 +322,177 @@ def category_delete(id):
     except ValueError as exc:
         flash(str(exc))
     return redirect(url_for("parts.categories"))
+
+
+def _create_backup_archive(db_path, data_dir, xml_path=None):
+    """Build a tar.gz backup matching backup.sh (tmp/parts.sqlite and tmp/data/)."""
+    fd, tmp_path = tempfile.mkstemp(prefix="parts-db-backup-", suffix=".tar.gz")
+    os.close(fd)
+    try:
+        with tarfile.open(tmp_path, "w:gz") as tar:
+            if os.path.isfile(db_path):
+                tar.add(db_path, arcname="tmp/parts.sqlite")
+            # Always include tmp/data directory entry to match backup.sh -u checks
+            if os.path.isdir(data_dir):
+                tar.add(data_dir, arcname="tmp/data")
+            else:
+                info = tarfile.TarInfo(name="tmp/data")
+                info.type = tarfile.DIRTYPE
+                info.mode = 0o755
+                tar.addfile(info)
+            if xml_path and os.path.isfile(xml_path):
+                tar.add(xml_path, arcname="tmp/class.xml")
+        return tmp_path
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+
+
+def _check_datasheet_url(url, data_dir, timeout=8):
+    """Check whether a local /data/ or external http(s) datasheet URL is reachable."""
+    raw = (url or "").strip()
+    if raw.startswith("/data/"):
+        rel = urllib.parse.unquote(raw[len("/data/"):])
+        real_base = os.path.realpath(data_dir)
+        real_target = os.path.realpath(os.path.join(real_base, rel))
+        try:
+            in_dir = os.path.commonpath([real_base, real_target]) == real_base
+        except ValueError:
+            in_dir = False
+        if in_dir and os.path.isfile(real_target):
+            return {"ok": True, "status": "OK", "detail": "Local file exists"}
+        return {"ok": False, "status": "MISSING", "detail": "Local file not found"}
+
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return {"ok": False, "status": "INVALID", "detail": "Unsupported URL format"}
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; Partridge-Deadlink-Checker/1.0)"
+    }
+
+    def _request(method):
+        req = urllib.request.Request(raw, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", resp.getcode())
+            if method == "GET":
+                resp.read(1)
+            return status
+
+    try:
+        try:
+            code = _request("HEAD")
+        except urllib.error.HTTPError as head_err:
+            if head_err.code in (400, 403, 405, 501):
+                code = _request("GET")
+            else:
+                raise
+        return {"ok": True, "status": "OK", "detail": f"HTTP {code}"}
+    except urllib.error.HTTPError as err:
+        return {"ok": False, "status": "BROKEN", "detail": f"HTTP {err.code} {err.reason}"}
+    except (socket.timeout, TimeoutError):
+        return {"ok": False, "status": "TIMEOUT", "detail": f"Timed out after {timeout}s"}
+    except urllib.error.URLError as err:
+        if isinstance(err.reason, (socket.timeout, TimeoutError)):
+            return {"ok": False, "status": "TIMEOUT", "detail": f"Timed out after {timeout}s"}
+        return {"ok": False, "status": "ERROR", "detail": str(err.reason)}
+    except Exception as err:
+        return {"ok": False, "status": "ERROR", "detail": str(err)}
+
+
+def _get_parts_with_urls():
+    """Return parts for the current user that have a non-empty datasheet URL."""
+    db = get_db()
+    tablename = "parts" + g.user['username']
+    return db.execute(
+        "SELECT id, type, manuf, partnum, url FROM " + tablename +
+        " WHERE url IS NOT NULL AND TRIM(url) != ''"
+    ).fetchall()
+
+
+@bp.route("/utilities", methods=("GET",))
+@login_required
+def utilities():
+    """Show database utilities page."""
+    url_count = len(_get_parts_with_urls())
+    return render_template("parts/utilities.html", url_count=url_count, results=None, summary=None)
+
+
+@bp.route("/utilities/backup", methods=("POST",))
+@login_required
+def utilities_backup():
+    """Create and download a tar.gz backup matching backup.sh format."""
+    db_path = current_app.config["DATABASE"]
+    data_dir = current_app.config["DATA_DIR"]
+    xml_path = _class_xml_path()
+    backup_name = f"parts-db-{date.today().isoformat()}.tar.gz"
+    tmp_path = _create_backup_archive(db_path, data_dir, xml_path)
+
+    @after_this_request
+    def _cleanup(response):
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
+        return response
+
+    response = send_file(tmp_path, mimetype="application/gzip", as_attachment=True)
+    response.headers["Content-Disposition"] = f'attachment; filename="{backup_name}"'
+    return response
+
+
+@bp.route("/utilities/check-links", methods=("POST",))
+@login_required
+def utilities_check_links():
+    """Check all datasheet URLs for the current user and render results."""
+    parts = _get_parts_with_urls()
+    data_dir = current_app.config["DATA_DIR"]
+    url_count = len(parts)
+
+    # Deduplicate checks so identical URLs are only requested once
+    unique_urls = sorted({row["url"].strip() for row in parts})
+    url_statuses = {}
+    if unique_urls:
+        max_workers = min(8, len(unique_urls))
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_map = {
+                url: executor.submit(_check_datasheet_url, url, data_dir)
+                for url in unique_urls
+            }
+            for url, future in future_map.items():
+                url_statuses[url] = future.result()
+
+    results = []
+    ok_count = 0
+    broken_count = 0
+    for row in parts:
+        clean_url = row["url"].strip()
+        check = url_statuses[clean_url]
+        if check["ok"]:
+            ok_count += 1
+        else:
+            broken_count += 1
+        results.append({
+            "id": row["id"],
+            "type": row["type"],
+            "manuf": row["manuf"],
+            "partnum": row["partnum"],
+            "url": clean_url,
+            "ok": check["ok"],
+            "status": check["status"],
+            "detail": check["detail"],
+        })
+
+    # Show broken/missing/error links first
+    results.sort(key=lambda r: (r["ok"], r["status"], r["type"].lower()))
+    summary = {
+        "total": url_count,
+        "ok": ok_count,
+        "broken": broken_count,
+    }
+    return render_template("parts/utilities.html", url_count=url_count, results=results, summary=summary)
 
 
 @bp.route('/search/<search_str>', methods = ['GET'])

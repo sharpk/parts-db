@@ -1,0 +1,118 @@
+{% extends 'base.html' %}
+
+{% block header %}
+  <h1>{% block title %}Utilities{% endblock %}</h1>
+  <a class="action" href="{{ url_for('parts.browse', search='') }}">Back to Parts</a>
+{% endblock %}
+
+{% block content %}
+  <div class="util-section">
+    <h2>Database Backup</h2>
+    <p>
+      Downloads a compressed archive (<code>parts-db-YYYY-MM-DD.tar.gz</code>) containing
+      <code>tmp/parts.sqlite</code>, <code>tmp/data/</code>, and <code>tmp/class.xml</code>,
+      compatible with <code>backup.sh -u</code>.
+    </p>
+    <form class="util-form" action="{{ url_for('parts.utilities_backup') }}" method="post">
+      <button type="submit" class="cat-submit">Download Backup</button>
+    </form>
+  </div>
+
+  <div class="util-section">
+    <h2>Datasheet Deadlink Checker</h2>
+    <p>
+      Checks all {{ url_count }} datasheet URL{{ '' if url_count == 1 else 's' }} in your parts
+      table. Local <code>/data/</code> links are verified against the data directory; external
+      <code>http(s)</code> links are fetched with an 8-second timeout.
+    </p>
+    <form class="util-form" action="{{ url_for('parts.utilities_check_links') }}" method="post" id="deadlink-form">
+      <button type="submit" class="cat-submit" id="deadlink-btn" {% if url_count == 0 %}disabled{% endif %}>
+        Run Deadlink Check
+      </button>
+      <span id="deadlink-status" class="util-status" hidden>Checking links, please wait...</span>
+    </form>
+
+    {% if summary is not none %}
+      <div class="util-summary">
+        <strong>Results:</strong>
+        {{ summary.total }} checked &mdash;
+        <span class="util-ok-text">{{ summary.ok }} OK</span>,
+        <span class="util-bad-text">{{ summary.broken }} broken/error</span>.
+        {% if summary.broken > 0 %}
+          <label class="util-filter-label">
+            <input type="checkbox" id="show-broken-only" checked>
+            Show broken only
+          </label>
+        {% endif %}
+      </div>
+
+      {% if results %}
+        <table class="util-table" id="deadlink-table">
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Detail</th>
+              <th>Part</th>
+              <th>URL</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in results %}
+              <tr class="util-row {{ 'util-row-ok' if item.ok else 'util-row-bad' }}" data-ok="{{ '1' if item.ok else '0' }}">
+                <td>
+                  <span class="util-badge {{ 'util-badge-ok' if item.ok else 'util-badge-bad' }}">
+                    {{ item.status }}
+                  </span>
+                </td>
+                <td>{{ item.detail }}</td>
+                <td>
+                  <a href="{{ url_for('parts.update', id=item.id) }}">{{ item.type }}</a>
+                  {% if item.manuf or item.partnum %}
+                    <div class="util-subtext">{{ item.manuf }} {{ item.partnum }}</div>
+                  {% endif %}
+                </td>
+                <td class="util-url-cell">
+                  <a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.url }}</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p>No datasheet URLs to check.</p>
+      {% endif %}
+    {% endif %}
+  </div>
+
+  <script>
+    (function () {
+      var form = document.getElementById('deadlink-form');
+      var btn = document.getElementById('deadlink-btn');
+      var status = document.getElementById('deadlink-status');
+      if (form && btn && status) {
+        form.addEventListener('submit', function () {
+          btn.disabled = true;
+          btn.textContent = 'Checking...';
+          status.hidden = false;
+        });
+      }
+
+      var brokenToggle = document.getElementById('show-broken-only');
+      function applyFilter() {
+        if (!brokenToggle) return;
+        var onlyBroken = brokenToggle.checked;
+        document.querySelectorAll('#deadlink-table tbody tr.util-row').forEach(function (row) {
+          if (onlyBroken && row.dataset.ok === '1') {
+            row.style.display = 'none';
+          } else {
+            row.style.display = '';
+          }
+        });
+      }
+      if (brokenToggle) {
+        brokenToggle.addEventListener('change', applyFilter);
+        applyFilter();
+      }
+    })();
+  </script>
+{% endblock %}
