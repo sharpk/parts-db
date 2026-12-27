@@ -38,6 +38,57 @@
   </div>
 
   <div class="util-section">
+    <h2>Orphaned Datasheets</h2>
+    <p>
+      Scans the <code>data/</code> directory for files that are not referenced by any part's
+      <code>/data/</code> datasheet URL across the database.
+    </p>
+    <form class="util-form" action="{{ url_for('parts.utilities_check_orphans') }}" method="post">
+      <button type="submit" class="cat-submit">Scan for Orphaned Files</button>
+    </form>
+
+    {% if orphan_summary is not none %}
+      <div class="util-summary">
+        <strong>Scan results:</strong>
+        {% if orphan_summary.count == 0 %}
+          <span class="util-ok-text">No orphaned datasheet files found.</span>
+        {% else %}
+          <span class="util-bad-text">{{ orphan_summary.count }} orphaned file{{ '' if orphan_summary.count == 1 else 's' }}</span>
+          ({{ orphan_summary.total_size }} total).
+        {% endif %}
+      </div>
+
+      {% if orphans %}
+        <form action="{{ url_for('parts.utilities_delete_orphans') }}" method="post" id="orphan-delete-form" onsubmit="return confirm('Permanently delete the selected orphaned datasheet file(s)?');">
+          <table class="util-table">
+            <thead>
+              <tr>
+                <th class="batch-col"><input type="checkbox" id="orphan-select-all" title="Select all"></th>
+                <th>Filename</th>
+                <th>Size</th>
+                <th>Modified</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for file in orphans %}
+                <tr>
+                  <td class="batch-col"><input type="checkbox" class="orphan-cb" name="filenames" value="{{ file.name }}"></td>
+                  <td class="util-url-cell"><a href="{{ file.url }}" target="_blank" rel="noopener noreferrer">{{ file.name }}</a></td>
+                  <td>{{ file.size }}</td>
+                  <td>{{ file.mtime }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <div class="util-form">
+            <button type="submit" class="cat-btn cat-btn-danger" id="orphan-delete-btn" disabled>Delete Selected</button>
+          </div>
+        </form>
+      {% endif %}
+    {% endif %}
+  </div>
+
+  <div class="util-section">
     <h2>Datasheet Deadlink Checker</h2>
     <p>
       Checks all {{ url_count }} datasheet URL{{ '' if url_count == 1 else 's' }} in your parts
@@ -132,6 +183,31 @@
         brokenToggle.addEventListener('change', applyFilter);
         applyFilter();
       }
+
+      var orphanSelectAll = document.getElementById('orphan-select-all');
+      var orphanDeleteBtn = document.getElementById('orphan-delete-btn');
+      function updateOrphanUI() {
+        var boxes = Array.from(document.querySelectorAll('.orphan-cb'));
+        var checked = boxes.filter(function (b) { return b.checked; }).length;
+        if (orphanDeleteBtn) {
+          orphanDeleteBtn.disabled = checked === 0;
+        }
+        if (orphanSelectAll) {
+          orphanSelectAll.checked = boxes.length > 0 && checked === boxes.length;
+          orphanSelectAll.indeterminate = checked > 0 && checked < boxes.length;
+        }
+      }
+      if (orphanSelectAll) {
+        orphanSelectAll.addEventListener('change', function () {
+          document.querySelectorAll('.orphan-cb').forEach(function (b) {
+            b.checked = orphanSelectAll.checked;
+          });
+          updateOrphanUI();
+        });
+      }
+      document.querySelectorAll('.orphan-cb').forEach(function (b) {
+        b.addEventListener('change', updateOrphanUI);
+      });
     })();
   </script>
 {% endblock %}

@@ -14,7 +14,7 @@ from werkzeug.exceptions import abort
 
 from concurrent.futures import ThreadPoolExecutor
 import csv
-from datetime import date
+from datetime import date, datetime
 import io
 import json
 import os
@@ -488,12 +488,129 @@ def _get_parts_with_urls():
     ).fetchall()
 
 
+def _get_referenced_datasheet_filenames():
+    """Return a set of filenames referenced by /data/... URLs across all parts* tables."""
+    referenced = set()
+    db = get_db()
+    tables = db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'parts%'"
+    ).fetchall()
+    for tbl in tables:
+        table_name = tbl["name"]
+        try:
+            rows = db.execute(
+                f'SELECT url FROM "{table_name}" WHERE url IS NOT NULL AND TRIM(url) != \'\''
+            ).fetchall()
+        except Exception:
+            continue
+        for row in rows:
+            raw = (row["url"] or "").strip()
+            if raw.startswith("/data/"):
+                rel = urllib.parse.unquote(raw[len("/data/"):]).split("?", 1)[0].split("#", 1)[0]
+                if rel:
+                    referenced.add(os.path.normpath(rel))
+    return referenced
+
+
+def _find_orphaned_datasheets(data_dir):
+    """Return list of orphaned file dicts inside data_dir not referenced by any part."""
+    referenced = _get_referenced_datasheet_filenames()
+    orphans = []
+    if not os.path.isdir(data_dir):
+        return orphans
+    for entry in os.scandir(data_dir):
+        if not entry.is_file():
+            continue
+        name = entry.name
+        if os.path.normpath(name) in referenced:
+            continue
+        st = entry.stat()
+        orphans.append({
+            "name": name,
+            "size_bytes": st.st_size,
+            "size": _format_bytes(st.st_size),
+            "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+            "url": url_for("send_datasheet", path=name),
+        })
+    orphans.sort(key=lambda o: o["name"].lower())
+    return orphans
+
+
+def _render_utilities(results=None, summary=None, orphans=None, orphan_summary=None):
+    url_count = len(_get_parts_with_urls())
+    return render_template(
+        "parts/utilities.html",
+        url_count=url_count,
+        results=results,
+        summary=summary,
+        orphans=orphans,
+        orphan_summary=orphan_summary,
+    )
+
+
 @bp.route("/utilities", methods=("GET",))
 @login_required
 def utilities():
     """Show database utilities page."""
-    url_count = len(_get_parts_with_urls())
-    return render_template("parts/utilities.html", url_count=url_count, results=None, summary=None)
+    return _render_utilities()
+
+
+@bp.route("/utilities/check-orphans", methods=("POST",))
+@login_required
+def utilities_check_orphans():
+    """Scan DATA_DIR for files not referenced by any part's /data/ URL."""
+    data_dir = current_app.config["DATA_DIR"]
+    orphans = _find_orphaned_datasheets(data_dir)
+    total_bytes = sum(o["size_bytes"] for o in orphans)
+    orphan_summary = {
+        "count": len(orphans),
+        "total_size": _format_bytes(total_bytes),
+    }
+    return _render_utilities(orphans=orphans, orphan_summary=orphan_summary)
+
+
+@bp.route("/utilities/delete-orphans", methods=("POST",))
+@login_required
+def utilities_delete_orphans():
+    """Delete selected orphaned datasheet files after re-checking references."""
+    data_dir = current_app.config["DATA_DIR"]
+    real_base = os.path.realpath(data_dir)
+    selected = request.form.getlist("filenames")
+    if not selected:
+        flash("No files selected for deletion.")
+        return redirect(url_for("parts.utilities"))
+
+    referenced = _get_referenced_datasheet_filenames()
+    deleted = 0
+    skipped = 0
+    freed_bytes = 0
+    for name in selected:
+        if not name or os.path.basename(name) != name:
+            skipped += 1
+            continue
+        if os.path.normpath(name) in referenced:
+            skipped += 1
+            continue
+        real_target = os.path.realpath(os.path.join(real_base, name))
+        try:
+            in_dir = os.path.commonpath([real_base, real_target]) == real_base
+        except ValueError:
+            in_dir = False
+        if not in_dir or not os.path.isfile(real_target):
+            skipped += 1
+            continue
+        try:
+            freed_bytes += os.path.getsize(real_target)
+            os.unlink(real_target)
+            deleted += 1
+        except OSError:
+            skipped += 1
+
+    msg = f"Deleted {deleted} orphaned file(s) ({_format_bytes(freed_bytes)} freed)"
+    if skipped:
+        msg += f" ({skipped} skipped)"
+    flash(msg + ".")
+    return redirect(url_for("parts.utilities"))
 
 
 @bp.route("/utilities/backup", methods=("POST",))
@@ -569,7 +686,7 @@ def utilities_check_links():
         "ok": ok_count,
         "broken": broken_count,
     }
-    return render_template("parts/utilities.html", url_count=url_count, results=results, summary=summary)
+    return _render_utilities(results=results, summary=summary)
 
 
 _EXPORT_COLUMNS = (

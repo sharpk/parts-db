@@ -148,3 +148,20 @@ def test_utilities_routes(app, client, auth, tmp_path):
         types = [r["type"] for r in get_db().execute("SELECT type FROM partstest ORDER BY id").fetchall()]
         assert "10k Resistor" in types
         assert "Cap 100nF" in types
+
+    # Orphaned datasheet scan and delete
+    (data_dir / "unused.pdf").write_bytes(b"%PDF-unused")
+    resp = client.post("/utilities/check-orphans")
+    assert resp.status_code == 200
+    assert b"unused.pdf" in resp.data
+    assert b"ok.pdf" not in resp.data  # referenced by OpAmp
+
+    # Attempting to delete a referenced file is skipped
+    resp = client.post(
+        "/utilities/delete-orphans",
+        data={"filenames": ["ok.pdf", "unused.pdf"]},
+        follow_redirects=True,
+    )
+    assert b"Deleted 1 orphaned file(s)" in resp.data
+    assert (data_dir / "ok.pdf").exists()
+    assert not (data_dir / "unused.pdf").exists()
