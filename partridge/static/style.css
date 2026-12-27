@@ -440,3 +440,99 @@ th {
 .util-url-cell {
   word-break: break-all;
 }
+
+/* Batch Edit Bar on Browse Page */
+.batch-bar {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid #d0d7de;
+  background: #f6f8fa;
+}
+
+.batch-bar-active {
+  border-color: #377ba8;
+  background: #eef6fc;
+}
+
+.batch-bar-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.batch-hint {
+  color: #555;
+  font-size: 0.85rem;
+  margin-right: auto;
+}
+
+.content .batch-delete-form {
+  display: inline-flex;
+  margin: 0;
+}
+
+.content .batch-update-form {
+  margin: 0.75rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.batch-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.55rem 0.75rem;
+}
+
+.batch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.content .batch-field label {
+  margin-bottom: 0;
+  font-size: 0.82rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.content .batch-field input[type="checkbox"] {
+  margin-bottom: 0;
+}
+
+.content .batch-field input[type="text"],
+.content .batch-field input[type="number"],
+.content .batch-field select {
+  margin-bottom: 0;
+  padding: 0.25rem 0.4rem;
+  font-size: 0.85rem;
+}
+
+.batch-qty-group {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.batch-qty-group input[type="number"] {
+  width: 5.5rem;
+  flex: 1;
+}
+
+#batch-apply-btn {
+  align-self: flex-start;
+}
+
+#batch-apply-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.batch-col {
+  text-align: center;
+  width: 2rem;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+}

@@ -7,14 +7,147 @@
   <script type="text/javascript" class="init">
 var table;
 $(document).ready(function() {
-	table = $('#example').DataTable();
+	table = $('#example').DataTable({
+		columnDefs: [
+			{ orderable: false, searchable: false, targets: [0, 1] }
+		],
+		order: [[2, 'asc']]
+	});
 	$('#example').on( 'search.dt', function () {
        var search = table.search();
        $.get( "/search/" + search );
     });
   {% if lastsearch %}
-	table.search('{{ lastsearch }}').draw();
+	table.search({{ lastsearch | tojson }}).draw();
   {% endif %}
+
+	function getAllCheckboxes() {
+		return $(table.rows().nodes()).find('.batch-row-cb');
+	}
+
+	function getFilteredCheckboxes() {
+		return $(table.rows({ search: 'applied' }).nodes()).find('.batch-row-cb');
+	}
+
+	function getSelectedIds() {
+		var ids = [];
+		getAllCheckboxes().filter(':checked').each(function() {
+			ids.push(this.value);
+		});
+		return ids;
+	}
+
+	function updateBatchUI() {
+		var ids = getSelectedIds();
+		var count = ids.length;
+		$('#batch-count').text(count + ' selected');
+		$('#batch-bar').toggleClass('batch-bar-active', count > 0);
+		$('#batch-apply-btn, #batch-delete-btn, #batch-clear-btn').prop('disabled', count === 0);
+
+		var filtered = getFilteredCheckboxes();
+		var filteredChecked = filtered.filter(':checked').length;
+		var selectAll = document.getElementById('batch-select-all');
+		if (selectAll) {
+			if (filtered.length === 0 || filteredChecked === 0) {
+				selectAll.checked = false;
+				selectAll.indeterminate = false;
+			} else if (filteredChecked === filtered.length) {
+				selectAll.checked = true;
+				selectAll.indeterminate = false;
+			} else {
+				selectAll.checked = false;
+				selectAll.indeterminate = true;
+			}
+		}
+	}
+
+	$('#batch-select-all').on('change', function() {
+		var checked = this.checked;
+		getFilteredCheckboxes().prop('checked', checked);
+		updateBatchUI();
+	});
+
+	$('#example tbody').on('change', '.batch-row-cb', function() {
+		updateBatchUI();
+	});
+
+	table.on('draw.dt', function() {
+		updateBatchUI();
+	});
+
+	$('#batch-clear-btn').on('click', function() {
+		getAllCheckboxes().prop('checked', false);
+		updateBatchUI();
+	});
+
+	// Auto-check apply_* box when the user edits a field control
+	$('#batch-update-form').on('input change', '[data-apply-target]', function() {
+		var target = $(this).data('apply-target');
+		$('#' + target).prop('checked', true);
+	});
+
+	$('#batch-update-form').on('submit', function(e) {
+		var ids = getSelectedIds();
+		if (ids.length === 0) {
+			e.preventDefault();
+			alert('Select at least one part first.');
+			return;
+		}
+		var fields = [];
+		$(this).find('.batch-apply-cb:checked').each(function() {
+			fields.push($(this).data('label'));
+		});
+		if (fields.length === 0) {
+			e.preventDefault();
+			alert('Check at least one field to update.');
+			return;
+		}
+		if (!confirm('Update ' + fields.join(', ') + ' on ' + ids.length + ' selected part(s)?')) {
+			e.preventDefault();
+			return;
+		}
+		$('#batch-update-ids').val(ids.join(','));
+	});
+
+	$('#batch-delete-form').on('submit', function(e) {
+		var ids = getSelectedIds();
+		if (ids.length === 0) {
+			e.preventDefault();
+			alert('Select at least one part first.');
+			return;
+		}
+		if (!confirm('Permanently delete ' + ids.length + ' selected part(s)? This cannot be undone.')) {
+			e.preventDefault();
+			return;
+		}
+		$('#batch-delete-ids').val(ids.join(','));
+	});
+
+	// Collapse / expand batch edit bar (persisted in localStorage)
+	var batchToggleBtn = $('#batch-toggle-btn');
+	var batchBody = $('#batch-bar-body');
+	var storageKey = 'partridge_batch_bar_collapsed';
+
+	function setBatchCollapsed(collapsed) {
+		batchBody.prop('hidden', collapsed);
+		batchToggleBtn.attr('aria-expanded', collapsed ? 'false' : 'true');
+		batchToggleBtn.text(collapsed ? 'Show Batch Edit' : 'Hide Batch Edit');
+		try {
+			localStorage.setItem(storageKey, collapsed ? '1' : '0');
+		} catch (err) {}
+	}
+
+	var initialCollapsed = false;
+	try {
+		initialCollapsed = localStorage.getItem(storageKey) === '1';
+	} catch (err) {}
+	setBatchCollapsed(initialCollapsed);
+
+	batchToggleBtn.on('click', function() {
+		setBatchCollapsed(!batchBody.prop('hidden'));
+	});
+
+	updateBatchUI();
 });
   </script>
 {% endblock %}
@@ -27,14 +160,93 @@ $(document).ready(function() {
 {% endblock %}
 
 {% block content %}
+  <div id="batch-bar" class="batch-bar">
+    <div class="batch-bar-header">
+      <button type="button" id="batch-toggle-btn" class="cat-btn" aria-expanded="true" aria-controls="batch-bar-body">Hide Batch Edit</button>
+      <strong id="batch-count">0 selected</strong>
+      <span class="batch-hint">Check rows below, then choose fields to apply.</span>
+      <button type="button" id="batch-clear-btn" class="cat-btn" disabled>Clear Selection</button>
+      <form id="batch-delete-form" class="batch-delete-form" action="{{ url_for('parts.batch_delete') }}" method="post">
+        <input type="hidden" name="part_ids" id="batch-delete-ids" value="">
+        <button type="submit" id="batch-delete-btn" class="cat-btn cat-btn-danger" disabled>Delete Selected</button>
+      </form>
+    </div>
+
+    <div id="batch-bar-body">
+    <form id="batch-update-form" class="batch-update-form" action="{{ url_for('parts.batch_update') }}" method="post">
+      <input type="hidden" name="part_ids" id="batch-update-ids" value="">
+      <div class="batch-fields">
+        <div class="batch-field">
+          <label><input type="checkbox" class="batch-apply-cb" id="apply_class" name="apply_class" value="1" data-label="category"> Category</label>
+          <select name="class" data-apply-target="apply_class">
+            {% for xclass in class_list %}
+              <option value="{{ xclass[0] }}">{{ xclass[1] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="batch-field">
+          <label><input type="checkbox" class="batch-apply-cb" id="apply_location" name="apply_location" value="1" data-label="location"> Location</label>
+          <input type="text" name="location" placeholder="e.g. Bin C2" data-apply-target="apply_location">
+        </div>
+
+        <div class="batch-field">
+          <label><input type="checkbox" class="batch-apply-cb" id="apply_qty" name="apply_qty" value="1" data-label="quantity"> Quantity</label>
+          <div class="batch-qty-group">
+            <select name="qty_mode" data-apply-target="apply_qty">
+              <option value="set">Set to</option>
+              <option value="add">Add</option>
+              <option value="sub">Subtract</option>
+            </select>
+            <input type="number" name="qty_value" placeholder="0" step="1" data-apply-target="apply_qty">
+          </div>
+        </div>
+
+        <div class="batch-field">
+          <label><input type="checkbox" class="batch-apply-cb" id="apply_pkg" name="apply_pkg" value="1" data-label="package"> Package</label>
+          <input type="text" name="pkg" placeholder="e.g. 0805" data-apply-target="apply_pkg">
+        </div>
+
+        <div class="batch-field">
+          <label><input type="checkbox" class="batch-apply-cb" id="apply_manuf" name="apply_manuf" value="1" data-label="manufacturer"> Manufacturer</label>
+          <input type="text" name="manuf" placeholder="e.g. TI" data-apply-target="apply_manuf">
+        </div>
+
+        <div class="batch-field">
+          <label><input type="checkbox" class="batch-apply-cb" id="apply_cost" name="apply_cost" value="1" data-label="cost"> Cost</label>
+          <input type="text" name="cost" placeholder="e.g. 0.25" data-apply-target="apply_cost">
+        </div>
+
+        <div class="batch-field">
+          <label><input type="checkbox" class="batch-apply-cb" id="apply_description" name="apply_description" value="1" data-label="description"> Description</label>
+          <input type="text" name="description" placeholder="Set description..." data-apply-target="apply_description">
+        </div>
+
+        <div class="batch-field">
+          <label><input type="checkbox" class="batch-apply-cb" id="apply_url" name="apply_url" value="1" data-label="datasheet URL"> Datasheet URL</label>
+          <input type="text" name="url" placeholder="https://... or /data/..." data-apply-target="apply_url">
+        </div>
+
+        <div class="batch-field">
+          <label><input type="checkbox" class="batch-apply-cb" id="apply_notes" name="apply_notes" value="1" data-label="notes"> Notes</label>
+          <input type="text" name="notes" placeholder="Set notes..." data-apply-target="apply_notes">
+        </div>
+      </div>
+
+      <button type="submit" id="batch-apply-btn" class="cat-submit" disabled>Apply Changes</button>
+    </form>
+    </div>
+  </div>
+
   <table id="example" class="display" style="width:100%">
   <thead>
-  <tr><th>Actions</th><th>Type</th><th>Class</th><th>Description</th><th>Quantity</th><th>Manufacturer</th><th>PartNum</th>
+  <tr><th class="batch-col"><input type="checkbox" id="batch-select-all" title="Select all filtered parts"></th><th>Actions</th><th>Type</th><th>Class</th><th>Description</th><th>Quantity</th><th>Manufacturer</th><th>PartNum</th>
     <th>Cost</th><th>Location</th><th>Datasheet</th><th>Notes</th></tr>
   </thead>
   <tbody>
   {% for part in parts %}
     <tr>
+      <td class="batch-col"><input type="checkbox" class="batch-row-cb" value="{{ part['id'] }}"></td>
 	  <td><a href="{{ url_for('parts.update', id=part['id']) }}"><img src="/images/edit24.png"></a></td>
       <td>{{ part['type'] }}</td>
       <td>{{ get_class_string(str_type(part['class'])) }}</td>

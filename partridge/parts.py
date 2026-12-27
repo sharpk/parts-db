@@ -99,7 +99,15 @@ def browse():
     ).fetchall()
     # parse the class xml file before get_class_string is called in the template
     parse_hierarchy_xml(_class_xml_path())
-    return render_template("parts/browse.html", parts=parts, str_type=str, get_class_string=get_class_string, lastsearch=searchstr)
+    class_list = get_linear_class_list()
+    return render_template(
+        "parts/browse.html",
+        parts=parts,
+        str_type=str,
+        get_class_string=get_class_string,
+        lastsearch=searchstr,
+        class_list=class_list,
+    )
 
 def get_part(id):
     """Get a part by id.
@@ -493,6 +501,123 @@ def utilities_check_links():
         "broken": broken_count,
     }
     return render_template("parts/utilities.html", url_count=url_count, results=results, summary=summary)
+
+
+_BATCH_ALLOWED_TEXT_FIELDS = ("location", "pkg", "manuf", "cost", "description", "url", "notes")
+
+
+def _parse_batch_part_ids(form):
+    """Parse and deduplicate integer part IDs submitted by a batch form."""
+    ids = []
+    seen = set()
+    for raw in form.getlist("part_ids"):
+        for piece in str(raw).split(","):
+            piece = piece.strip()
+            if not piece:
+                continue
+            cid = int(piece)
+            if cid not in seen:
+                seen.add(cid)
+                ids.append(cid)
+    return ids
+
+
+@bp.route("/batch-update", methods=("POST",))
+@login_required
+def batch_update():
+    """Update selected fields across multiple parts in a single transaction."""
+    try:
+        part_ids = _parse_batch_part_ids(request.form)
+    except ValueError:
+        flash("Invalid part selection.")
+        return redirect(url_for("parts.browse"))
+
+    if not part_ids:
+        flash("No parts selected.")
+        return redirect(url_for("parts.browse"))
+
+    set_clauses = []
+    params = []
+    updated_labels = []
+
+    if request.form.get("apply_class"):
+        raw_class = request.form.get("class", "").strip()
+        try:
+            class_id = int(raw_class)
+        except ValueError:
+            flash("Invalid category selected.")
+            return redirect(url_for("parts.browse"))
+        set_clauses.append("class = ?")
+        params.append(class_id)
+        updated_labels.append("category")
+
+    for field in _BATCH_ALLOWED_TEXT_FIELDS:
+        if request.form.get(f"apply_{field}"):
+            set_clauses.append(f"{field} = ?")
+            params.append(request.form.get(field, ""))
+            updated_labels.append(field)
+
+    if request.form.get("apply_qty"):
+        qty_mode = request.form.get("qty_mode", "set")
+        raw_qty = request.form.get("qty_value", "").strip()
+        try:
+            qty_val = int(raw_qty)
+        except ValueError:
+            flash("Quantity must be a whole number.")
+            return redirect(url_for("parts.browse"))
+        if qty_mode == "add":
+            set_clauses.append("qty = qty + ?")
+            params.append(qty_val)
+            updated_labels.append(f"qty (+{qty_val})")
+        elif qty_mode == "sub":
+            set_clauses.append("qty = MAX(0, qty - ?)")
+            params.append(qty_val)
+            updated_labels.append(f"qty (-{qty_val})")
+        else:
+            set_clauses.append("qty = ?")
+            params.append(qty_val)
+            updated_labels.append(f"qty (={qty_val})")
+
+    if not set_clauses:
+        flash("Select at least one field to update.")
+        return redirect(url_for("parts.browse"))
+
+    placeholders = ",".join("?" for _ in part_ids)
+    db = get_db()
+    tablename = "parts" + g.user['username']
+    cur = db.execute(
+        f"UPDATE {tablename} SET {', '.join(set_clauses)} WHERE id IN ({placeholders})",
+        params + part_ids,
+    )
+    db.commit()
+    flash(f"Updated {cur.rowcount} part(s): {', '.join(updated_labels)}.")
+    return redirect(url_for("parts.browse"))
+
+
+@bp.route("/batch-delete", methods=("POST",))
+@login_required
+def batch_delete():
+    """Delete multiple selected parts in a single transaction."""
+    try:
+        part_ids = _parse_batch_part_ids(request.form)
+    except ValueError:
+        flash("Invalid part selection.")
+        return redirect(url_for("parts.browse"))
+
+    if not part_ids:
+        flash("No parts selected.")
+        return redirect(url_for("parts.browse"))
+
+    placeholders = ",".join("?" for _ in part_ids)
+    db = get_db()
+    tablename = "parts" + g.user['username']
+    cur = db.execute(
+        f"DELETE FROM {tablename} WHERE id IN ({placeholders})",
+        part_ids,
+    )
+    db.commit()
+    flash(f"Deleted {cur.rowcount} part(s).")
+    return redirect(url_for("parts.browse"))
 
 
 @bp.route('/search/<search_str>', methods = ['GET'])
