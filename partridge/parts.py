@@ -1,4 +1,5 @@
 from flask import Blueprint
+from flask import Response
 from flask import after_this_request
 from flask import flash
 from flask import g
@@ -11,7 +12,10 @@ from flask import current_app
 from werkzeug.exceptions import abort
 
 from concurrent.futures import ThreadPoolExecutor
+import csv
 from datetime import date
+import io
+import json
 import os
 import shutil
 import socket
@@ -565,6 +569,264 @@ def utilities_check_links():
         "broken": broken_count,
     }
     return render_template("parts/utilities.html", url_count=url_count, results=results, summary=summary)
+
+
+_EXPORT_COLUMNS = (
+    "type",
+    "class_id",
+    "class",
+    "qty",
+    "pkg",
+    "manuf",
+    "partnum",
+    "cost",
+    "location",
+    "description",
+    "notes",
+    "url",
+)
+
+_IMPORT_COLUMN_ALIASES = {
+    "type": "type",
+    "name": "type",
+    "part": "type",
+    "part name": "type",
+    "class_id": "class_id",
+    "class id": "class_id",
+    "category_id": "class_id",
+    "class": "class",
+    "category": "class",
+    "classification": "class",
+    "qty": "qty",
+    "quantity": "qty",
+    "count": "qty",
+    "pkg": "pkg",
+    "package": "pkg",
+    "footprint": "pkg",
+    "manuf": "manuf",
+    "manufacturer": "manuf",
+    "mfg": "manuf",
+    "partnum": "partnum",
+    "part_num": "partnum",
+    "part number": "partnum",
+    "manufacturer part number": "partnum",
+    "mpn": "partnum",
+    "cost": "cost",
+    "price": "cost",
+    "unit price": "cost",
+    "unit_price": "cost",
+    "location": "location",
+    "bin": "location",
+    "storage": "location",
+    "description": "description",
+    "desc": "description",
+    "notes": "notes",
+    "note": "notes",
+    "url": "url",
+    "datasheet": "url",
+    "datasheet url": "url",
+    "datasheet_url": "url",
+}
+
+
+def _normalize_import_row(raw_row, class_by_id, class_by_path, unique_class_by_leaf):
+    """Map an imported CSV/JSON dict to a parts table tuple, or None if invalid."""
+    if not isinstance(raw_row, dict):
+        return None
+
+    mapped = {}
+    for key, val in raw_row.items():
+        if key is None:
+            continue
+        norm_key = _IMPORT_COLUMN_ALIASES.get(str(key).strip().lower())
+        if norm_key is None or norm_key in mapped:
+            continue
+        mapped[norm_key] = "" if val is None else str(val).strip()
+
+    ptype = mapped.get("type", "")
+    if not ptype:
+        return None
+
+    raw_qty = mapped.get("qty", "")
+    if raw_qty == "":
+        return None
+    try:
+        qty = int(float(raw_qty))
+    except ValueError:
+        return None
+
+    # Resolve category id: explicit class_id -> full path -> unique leaf name -> -1
+    class_id = -1
+    raw_cid = mapped.get("class_id", "")
+    if raw_cid != "":
+        try:
+            cid_int = int(raw_cid)
+            if cid_int in class_by_id:
+                class_id = cid_int
+        except ValueError:
+            pass
+    if class_id == -1:
+        raw_class = mapped.get("class", "").lower()
+        if raw_class in class_by_path:
+            class_id = class_by_path[raw_class]
+        elif raw_class in unique_class_by_leaf:
+            class_id = unique_class_by_leaf[raw_class]
+
+    return (
+        ptype,
+        class_id,
+        qty,
+        mapped.get("pkg", ""),
+        mapped.get("manuf", ""),
+        mapped.get("partnum", ""),
+        mapped.get("cost", "").lstrip("$").strip(),
+        mapped.get("location", ""),
+        mapped.get("description", ""),
+        mapped.get("notes", ""),
+        mapped.get("url", ""),
+    )
+
+
+def _build_class_lookup(class_list):
+    """Return (by_id, by_path_lower, unique_by_leaf_lower) lookup dicts."""
+    by_id = {}
+    by_path = {}
+    leaf_counts = {}
+    leaf_ids = {}
+    for cid, path in class_list:
+        by_id[cid] = path
+        by_path[path.lower()] = cid
+        leaf = path.split(".")[-1].lower()
+        leaf_counts[leaf] = leaf_counts.get(leaf, 0) + 1
+        leaf_ids[leaf] = cid
+    unique_leaf = {leaf: cid for leaf, cid in leaf_ids.items() if leaf_counts[leaf] == 1}
+    return by_id, by_path, unique_leaf
+
+
+@bp.route("/utilities/export", methods=("GET",))
+@login_required
+def utilities_export():
+    """Export all parts for the current user as CSV or JSON."""
+    fmt = request.args.get("format", "csv").strip().lower()
+    if fmt not in ("csv", "json"):
+        flash("Unsupported export format.")
+        return redirect(url_for("parts.utilities"))
+
+    db = get_db()
+    tablename = "parts" + g.user['username']
+    rows = db.execute(
+        "SELECT type, class, qty, pkg, manuf, partnum, cost, location, description, notes, url "
+        "FROM " + tablename
+    ).fetchall()
+
+    parse_hierarchy_xml(_class_xml_path())
+    export_rows = []
+    for row in rows:
+        export_rows.append({
+            "type": row["type"],
+            "class_id": row["class"],
+            "class": get_class_string(str(row["class"])),
+            "qty": row["qty"],
+            "pkg": row["pkg"],
+            "manuf": row["manuf"],
+            "partnum": row["partnum"],
+            "cost": row["cost"],
+            "location": row["location"],
+            "description": row["description"],
+            "notes": row["notes"],
+            "url": row["url"],
+        })
+
+    stamp = date.today().isoformat()
+    if fmt == "json":
+        payload = json.dumps(export_rows, indent=2)
+        return Response(
+            payload,
+            mimetype="application/json",
+            headers={
+                "Content-Disposition": f'attachment; filename="parts-db-{stamp}.json"'
+            },
+        )
+
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=_EXPORT_COLUMNS)
+    writer.writeheader()
+    writer.writerows(export_rows)
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="parts-db-{stamp}.csv"'
+        },
+    )
+
+
+@bp.route("/utilities/import", methods=("POST",))
+@login_required
+def utilities_import():
+    """Import parts from an uploaded CSV or JSON file."""
+    upload = request.files.get("import_file")
+    if not upload or not upload.filename:
+        flash("Please choose a CSV or JSON file to import.")
+        return redirect(url_for("parts.utilities"))
+
+    filename = upload.filename.lower()
+    try:
+        text = upload.read().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        flash("Could not read file as UTF-8 text.")
+        return redirect(url_for("parts.utilities"))
+
+    if filename.endswith(".json"):
+        try:
+            raw_items = json.loads(text)
+        except json.JSONDecodeError as exc:
+            flash(f"Invalid JSON file: {exc}")
+            return redirect(url_for("parts.utilities"))
+        if not isinstance(raw_items, list):
+            flash("JSON file must contain an array of part objects.")
+            return redirect(url_for("parts.utilities"))
+    elif filename.endswith(".csv"):
+        reader = csv.DictReader(io.StringIO(text))
+        if not reader.fieldnames:
+            flash("CSV file is empty or missing a header row.")
+            return redirect(url_for("parts.utilities"))
+        raw_items = list(reader)
+    else:
+        flash("Unsupported file type. Please upload a .csv or .json file.")
+        return redirect(url_for("parts.utilities"))
+
+    parse_hierarchy_xml(_class_xml_path())
+    by_id, by_path, unique_leaf = _build_class_lookup(get_linear_class_list())
+
+    to_insert = []
+    skipped = 0
+    for item in raw_items:
+        parsed = _normalize_import_row(item, by_id, by_path, unique_leaf)
+        if parsed is None:
+            skipped += 1
+        else:
+            to_insert.append(parsed)
+
+    if not to_insert:
+        flash("No valid parts found to import (each row needs a name/type and whole-number qty).")
+        return redirect(url_for("parts.utilities"))
+
+    db = get_db()
+    tablename = "parts" + g.user['username']
+    db.executemany(
+        "INSERT INTO " + tablename +
+        " (type, class, qty, pkg, manuf, partnum, cost, location, description, notes, url)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        to_insert,
+    )
+    db.commit()
+
+    msg = f"Imported {len(to_insert)} part(s)"
+    if skipped:
+        msg += f" ({skipped} row(s) skipped)"
+    flash(msg + ".")
+    return redirect(url_for("parts.utilities"))
 
 
 _BATCH_ALLOWED_TEXT_FIELDS = ("location", "pkg", "manuf", "cost", "description", "url", "notes")

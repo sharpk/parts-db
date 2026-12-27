@@ -19,6 +19,25 @@
   </div>
 
   <div class="util-section">
+    <h2>Export / Import Parts (CSV or JSON)</h2>
+    <p>
+      Export your parts table (including resolved category names) for spreadsheets or external tools,
+      or import rows from a <code>.csv</code> or <code>.json</code> file. Each imported row must
+      include a <code>type</code> (or <code>name</code> / <code>part</code>) and a numeric
+      <code>qty</code> (or <code>quantity</code>). Categories are matched by <code>class_id</code>,
+      full category path, or unique category name.
+    </p>
+    <div class="util-export-links">
+      <a class="cat-submit util-link-btn" href="{{ url_for('parts.utilities_export', format='csv') }}">Export CSV</a>
+      <a class="cat-submit util-link-btn" href="{{ url_for('parts.utilities_export', format='json') }}">Export JSON</a>
+    </div>
+    <form class="util-form util-import-form" action="{{ url_for('parts.utilities_import') }}" method="post" enctype="multipart/form-data">
+      <input type="file" name="import_file" id="import_file" accept=".csv,.json,text/csv,application/json" required>
+      <button type="submit" class="cat-submit">Import File</button>
+    </form>
+  </div>
+
+  <div class="util-section">
     <h2>Datasheet Deadlink Checker</h2>
     <p>
       Checks all {{ url_count }} datasheet URL{{ '' if url_count == 1 else 's' }} in your parts

@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tarfile
 
@@ -102,3 +103,48 @@ def test_utilities_routes(app, client, auth, tmp_path):
     assert b"1 OK" in resp.data
     assert b"1 broken/error" in resp.data
     assert b"MISSING" in resp.data
+
+    # Export CSV
+    resp = client.get("/utilities/export?format=csv")
+    assert resp.status_code == 200
+    assert "text/csv" in resp.headers.get("Content-Type", "")
+    assert b"OpAmp" in resp.data
+    assert b"LM358" in resp.data
+
+    # Export JSON
+    resp = client.get("/utilities/export?format=json")
+    assert resp.status_code == 200
+    exported = json.loads(resp.data.decode("utf-8"))
+    assert len(exported) == 2
+    assert exported[0]["type"] == "OpAmp"
+
+    # Import CSV with column aliases and one invalid row to skip
+    csv_bytes = (
+        "Name,Category,Quantity,Package,MPN,Unit Price,Location\n"
+        "10k Resistor,resistor.surface mount,100,0805,RC0805,$0.01,A1\n"
+        ",connector,5,TH,,0.10,A2\n"
+    ).encode("utf-8")
+    resp = client.post(
+        "/utilities/import",
+        data={"import_file": (io.BytesIO(csv_bytes), "parts.csv")},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert b"Imported 1 part(s) (1 row(s) skipped)." in resp.data
+
+    # Import JSON round-trip
+    json_bytes = json.dumps([
+        {"type": "Cap 100nF", "class": "capacitor.ceramic", "qty": 50, "pkg": "0603"}
+    ]).encode("utf-8")
+    resp = client.post(
+        "/utilities/import",
+        data={"import_file": (io.BytesIO(json_bytes), "parts.json")},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert b"Imported 1 part(s)." in resp.data
+
+    with app.app_context():
+        types = [r["type"] for r in get_db().execute("SELECT type FROM partstest ORDER BY id").fetchall()]
+        assert "10k Resistor" in types
+        assert "Cap 100nF" in types
