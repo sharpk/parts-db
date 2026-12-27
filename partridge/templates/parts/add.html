@@ -1,40 +1,41 @@
 {% extends 'base.html' %}
 
 {% block header %}
-  <h1>{% block title %}New Part{% endblock %}</h1>
+  <h1>{% block title %}{% if prefill %}Duplicate "{{ prefill['type'] }}"{% else %}New Part{% endif %}{% endblock %}</h1>
 {% endblock %}
 
 {% block content %}
+  {% if prefill %}
+    <div class="flash">Duplicating <strong>{{ prefill['type'] }}</strong> &mdash; adjust details below and click Save to create a new part.</div>
+  {% endif %}
   <form method="post" enctype="multipart/form-data">
     <label for="type">Part Name</label>
-    <input type='text' name='type' id='type' value="{{ request.form['type'] }}" required>
+    <input type='text' name='type' id='type' value="{{ request.form.get('type', prefill['type'] if prefill else '') }}" required>
     <label for="manuf">Manufacturer</label>
-    <input type='text' name='manuf' id='manuf' value="{{ request.form['manuf'] }}">
+    <input type='text' name='manuf' id='manuf' value="{{ request.form.get('manuf', prefill['manuf'] if prefill else '') }}">
     <label for="partnum">Manufacturer Part Number</label>
-    <input type='text' name='partnum' id='partnum' value="{{ request.form['partnum'] }}">
+    <input type='text' name='partnum' id='partnum' value="{{ request.form.get('partnum', prefill['partnum'] if prefill else '') }}">
     <label for="pkg">Package</label>
-    <input type='text' name='pkg' id='pkg' value="{{ request.form['pkg'] }}">
+    <input type='text' name='pkg' id='pkg' value="{{ request.form.get('pkg', prefill['pkg'] if prefill else '') }}">
     <label for="description">Description</label>
-    <textarea name='description' id="description">{{ request.form['description'] }}</textarea>
+    <textarea name='description' id="description">{{ request.form.get('description', prefill['description'] if prefill else '') }}</textarea>
     <label for="class">Classification</label>
     <select name='class' id='class'>
+    {% set selected_class = (request.form.get('class')|int) if request.form.get('class') else (prefill['class'] if prefill else None) %}
     {% for xclass in class_list %}
-      <option value='{{ xclass[0] }}'>{{ xclass[1] }}</option>
+      <option value='{{ xclass[0] }}'{% if xclass[0] == selected_class %} selected{% endif %}>{{ xclass[1] }}</option>
     {% endfor %}
     </select>
     <label for="qty">Quantity</label>
-    <input type='text' name='qty' id='qty' value="{{ request.form['qty'] }}" required>
+    <input type='text' name='qty' id='qty' value="{{ request.form.get('qty', prefill['qty'] if prefill else '') }}" required>
     <label for="location">Location</label>
-    <input type='text' name='location' id='location' value="{{ request.form['location'] }}">
+    <input type='text' name='location' id='location' value="{{ request.form.get('location', prefill['location'] if prefill else '') }}">
 	<label for="cost">Cost</label>
-    <input type='text' name='cost' id='cost' value="{{ request.form['cost'] }}">
+    <input type='text' name='cost' id='cost' value="{{ request.form.get('cost', prefill['cost'] if prefill else '') }}">
     <label for="notes">Notes</label>
-    <textarea name='notes' id='notes' />{{ request.form['notes'] }}</textarea>
-<!--      if ($url == "")  -->
+    <textarea name='notes' id='notes' />{{ request.form.get('notes', prefill['notes'] if prefill else '') }}</textarea>
 	<label for="url">Datasheet URL</label>
-<!--	  else
-	    datasheet(<a href="$url" target=\"_blank\">Link</a>):<br />  -->
-    <textarea name='url' id='url' />{{ request.form['url'] }}</textarea>
+    <textarea name='url' id='url' />{{ request.form.get('url', prefill['url'] if prefill else '') }}</textarea>
     <label for='datafile'>OR Upload Datasheet</label>
     <input type=file name='datafile' id='datafile'>
     <input type="submit" value="Save">

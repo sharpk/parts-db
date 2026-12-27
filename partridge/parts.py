@@ -257,9 +257,17 @@ def add():
             flash("New part added to database.")
             return redirect(url_for("parts.browse"))
 
+    prefill = None
+    clone_raw = request.args.get("clone", "").strip()
+    if clone_raw:
+        try:
+            prefill = get_part(int(clone_raw))
+        except ValueError:
+            flash("Invalid part ID to duplicate.")
+
     parse_hierarchy_xml(_class_xml_path())
     class_list = get_linear_class_list()
-    return render_template("parts/add.html", class_list=class_list)
+    return render_template("parts/add.html", class_list=class_list, prefill=prefill)
 
 
 @bp.route("/<int:id>/update", methods=("GET", "POST"))
@@ -536,7 +544,44 @@ def _find_orphaned_datasheets(data_dir):
     return orphans
 
 
-def _render_utilities(results=None, summary=None, orphans=None, orphan_summary=None):
+def _find_duplicate_parts():
+    """Find groups of parts sharing the same non-empty (manuf, partnum)."""
+    db = get_db()
+    tablename = "parts" + g.user['username']
+    rows = db.execute(
+        f"SELECT id, type, manuf, partnum, qty, pkg, location FROM {tablename} "
+        "WHERE partnum IS NOT NULL AND TRIM(partnum) != ''"
+    ).fetchall()
+
+    groups = {}
+    for row in rows:
+        manuf_key = (row["manuf"] or "").strip().lower()
+        partnum_key = (row["partnum"] or "").strip().lower()
+        key = (manuf_key, partnum_key)
+        groups.setdefault(key, []).append({
+            "id": row["id"],
+            "type": row["type"],
+            "manuf": (row["manuf"] or "").strip(),
+            "partnum": (row["partnum"] or "").strip(),
+            "qty": row["qty"],
+            "pkg": row["pkg"],
+            "location": row["location"],
+        })
+
+    duplicates = []
+    for (_m, _p), items in groups.items():
+        if len(items) > 1:
+            items.sort(key=lambda r: r["id"])
+            duplicates.append({
+                "manuf": items[0]["manuf"],
+                "partnum": items[0]["partnum"],
+                "items": items,
+            })
+    duplicates.sort(key=lambda g: (g["manuf"].lower(), g["partnum"].lower()))
+    return duplicates
+
+
+def _render_utilities(results=None, summary=None, orphans=None, orphan_summary=None, duplicates=None):
     url_count = len(_get_parts_with_urls())
     return render_template(
         "parts/utilities.html",
@@ -545,6 +590,7 @@ def _render_utilities(results=None, summary=None, orphans=None, orphan_summary=N
         summary=summary,
         orphans=orphans,
         orphan_summary=orphan_summary,
+        duplicates=duplicates,
     )
 
 
@@ -553,6 +599,14 @@ def _render_utilities(results=None, summary=None, orphans=None, orphan_summary=N
 def utilities():
     """Show database utilities page."""
     return _render_utilities()
+
+
+@bp.route("/utilities/check-duplicates", methods=("POST",))
+@login_required
+def utilities_check_duplicates():
+    """Scan current user's parts for duplicate (manuf, partnum) entries."""
+    duplicates = _find_duplicate_parts()
+    return _render_utilities(duplicates=duplicates)
 
 
 @bp.route("/utilities/check-orphans", methods=("POST",))

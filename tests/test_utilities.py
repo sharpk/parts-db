@@ -165,3 +165,27 @@ def test_utilities_routes(app, client, auth, tmp_path):
     assert b"Deleted 1 orphaned file(s)" in resp.data
     assert (data_dir / "ok.pdf").exists()
     assert not (data_dir / "unused.pdf").exists()
+
+    # Duplicate part button pre-fills /add?clone=<id>
+    resp = client.get("/1/update")
+    assert resp.status_code == 200
+    assert b"/add?clone=1" in resp.data
+
+    resp = client.get("/add?clone=1")
+    assert resp.status_code == 200
+    assert b"LM358" in resp.data
+    assert b"Duplicating" in resp.data
+
+    # Duplicate detection finds matching (manuf, partnum)
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            "INSERT INTO partstest (type, class, qty, pkg, manuf, partnum, cost, location, description, notes, url) "
+            "VALUES ('OpAmp Copy', 0, 5, 'DIP', 'ti', 'lm358', '0.50', 'B9', 'Duplicate', '', '')"
+        )
+        db.commit()
+
+    resp = client.post("/utilities/check-duplicates")
+    assert resp.status_code == 200
+    assert b"1 duplicate group found." in resp.data
+    assert b"OpAmp Copy" in resp.data

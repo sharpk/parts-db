@@ -89,6 +89,59 @@
   </div>
 
   <div class="util-section">
+    <h2>Duplicate Part Check</h2>
+    <p>
+      Scans your parts table for entries that share the same manufacturer and non-empty
+      manufacturer part number (case-insensitive).
+    </p>
+    <form class="util-form" action="{{ url_for('parts.utilities_check_duplicates') }}" method="post">
+      <button type="submit" class="cat-submit">Find Duplicates</button>
+    </form>
+
+    {% if duplicates is not none %}
+      <div class="util-summary">
+        <strong>Scan results:</strong>
+        {% if duplicates|length == 0 %}
+          <span class="util-ok-text">No duplicate manufacturer/part number entries found.</span>
+        {% else %}
+          <span class="util-bad-text">{{ duplicates|length }} duplicate group{{ '' if duplicates|length == 1 else 's' }} found.</span>
+        {% endif %}
+      </div>
+
+      {% if duplicates %}
+        <table class="util-table">
+          <thead>
+            <tr>
+              <th>Manufacturer / Part Number</th>
+              <th>Matching Parts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for group in duplicates %}
+              <tr>
+                <td>
+                  <strong>{{ group.partnum }}</strong>
+                  {% if group.manuf %}
+                    <div class="util-subtext">{{ group.manuf }}</div>
+                  {% endif %}
+                </td>
+                <td>
+                  {% for item in group['items'] %}
+                    <div>
+                      <a href="{{ url_for('parts.update', id=item.id) }}">{{ item.type }}</a>
+                      <span class="util-subtext">(#{{ item.id }} &middot; qty {{ item.qty }}{% if item.pkg %} &middot; {{ item.pkg }}{% endif %}{% if item.location %} &middot; {{ item.location }}{% endif %})</span>
+                    </div>
+                  {% endfor %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% endif %}
+    {% endif %}
+  </div>
+
+  <div class="util-section">
     <h2>Datasheet Deadlink Checker</h2>
     <p>
       Checks all {{ url_count }} datasheet URL{{ '' if url_count == 1 else 's' }} in your parts

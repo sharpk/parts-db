@@ -280,7 +280,15 @@ $(document).ready(function() {
   {% for part in parts %}
     <tr>
       <td class="batch-col"><input type="checkbox" class="batch-row-cb" value="{{ part['id'] }}"></td>
-	  <td><a href="{{ url_for('parts.update', id=part['id']) }}"><img src="/images/edit24.png"></a></td>
+	  <td class="actions-cell">
+        <a href="{{ url_for('parts.update', id=part['id']) }}" title="Edit part"><img src="/images/edit24.png" alt="Edit"></a>
+        <a href="{{ url_for('parts.add', clone=part['id']) }}" class="action-icon-btn" title="Duplicate part" aria-label="Duplicate part">
+          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+        </a>
+      </td>
       <td>{{ part['type'] }}</td>
       <td>{{ get_class_string(str_type(part['class'])) }}</td>
       <td>{{ part['description'] }}</td>

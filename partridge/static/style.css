@@ -617,3 +617,26 @@ th {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+.actions-cell {
+  white-space: nowrap;
+}
+
+.actions-cell a {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-right: 0.3rem;
+}
+
+.actions-cell a:last-child {
+  margin-right: 0;
+}
+
+.action-icon-btn {
+  color: #377ba8;
+}
+
+.action-icon-btn:hover {
+  color: #1f557a;
+}
