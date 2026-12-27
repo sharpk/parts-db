@@ -5,6 +5,9 @@
 {% endblock %}
 
 {% block content %}
+  <div class="auth-logo-wrap">
+    <img class="auth-logo" src="{{ url_for('static', filename='images/partridge-icon.jpg') }}" alt="Partridge logo">
+  </div>
   <form method="post">
     <label for="username">Username</label>
     <input name="username" id="username" required>

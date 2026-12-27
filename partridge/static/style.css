@@ -41,6 +41,31 @@ nav h1 a {
   padding: 0.25rem 0.5rem;
 }
 
+.nav-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.nav-logo {
+  height: 3.4rem;
+  width: 5.6rem;
+  object-fit: cover;
+  object-position: center 54%;
+  mix-blend-mode: multiply;
+}
+
+.auth-logo-wrap {
+  text-align: center;
+  margin-top: 1rem;
+}
+
+.auth-logo {
+  width: 11rem;
+  height: auto;
+  mix-blend-mode: multiply;
+}
+
 nav ul  {
   display: flex;
   list-style: none;

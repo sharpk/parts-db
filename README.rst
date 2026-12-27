@@ -1,5 +1,9 @@
 Partridge
-======
+=========
+
+.. image:: partridge/static/images/partridge-icon.jpg
+   :alt: Partridge logo
+   :width: 240px
 
 A basic electronic parts database.
 
